@@ -90,6 +90,11 @@ public actor MediaAuthSigner {
             let signedURLs = try await signURLs(paths)
             let now = Date()
 
+            // Validate and cache the entire batch before resuming anything.
+            // If any path is missing or fails to parse, we throw here WITHOUT
+            // having resumed any continuation, so the catch branch below is the
+            // sole resumer and a CheckedContinuation can never be resumed twice.
+            var results: [String: String] = [:]
             for path in paths {
                 guard let signedURL = signedURLs[path] else {
                     throw KanadeError.unknownResponse("signed_urls")
@@ -103,6 +108,12 @@ public actor MediaAuthSigner {
                     cache.removeValue(forKey: path)
                 }
 
+                results[path] = signedURL
+            }
+
+            // Whole batch is known-good: resume each continuation exactly once.
+            for path in paths {
+                guard let signedURL = results[path] else { continue }
                 pending[path]?.forEach { $0.resume(returning: signedURL) }
             }
         } catch {
